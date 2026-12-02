@@ -26,9 +26,16 @@ jobs:
 
       - name: Install KiCad
         run: |
+          # Only kicad-cli is needed to render the SVGs. Without
+          # --no-install-recommends apt also pulls kicad-libraries, which brings
+          # kicad-packages3d (280 MB down, 3.3 GB installed) plus the docs and
+          # demos, and spends a quarter of an hour unpacking them.
           sudo add-apt-repository --yes ppa:kicad/kicad-9.0-releases
           sudo apt-get update
-          sudo apt-get install -y kicad
+          sudo apt-get install -y --no-install-recommends kicad
+
+      - name: Check kicad-cli
+        run: kicad-cli version
 
       - name: Install project
         run: pip install -e .
