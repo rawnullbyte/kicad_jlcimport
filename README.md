@@ -5,7 +5,7 @@ A KiCad plugin that imports LCSC/JLCPCB parts (symbol, footprint and 3D model) i
 - Search parts with stock and Basic/Extended filters, on JLCPCB's global catalog or China's SZLCSC, and import them in one step.
 - Use a footprint from your KiCad libraries instead of JLC's, when one has the same pads ([details](docs/usage.md#using-a-kicad-library-footprint-instead-of-jlcs)).
 - Write the Gerbers, BOM and placement (CPL) file for JLCPCB assembly, with stock checked and rotations solved for each part.
-- Works as a KiCad plugin, a CLI and a desktop GUI, with KiCad 8, 9 and 10.
+- Works as a KiCad plugin, a CLI and a desktop GUI, with KiCad 8, 9, 10 and 11 (including 10.99 development builds).
 
 ![Search and details](images/search_results.png)
 
@@ -16,6 +16,8 @@ A KiCad plugin that imports LCSC/JLCPCB parts (symbol, footprint and 3D model) i
 3. Refresh the repositories and install **JLCImport**.
 
 Or install `JLCImport-vX.X.X.zip` (not "Source code") from [Releases](https://github.com/jvanderberg/kicad_jlcimport/releases) with **Install from File**.
+
+KiCad 11 and later run plugins as separate processes over the IPC API, so they get `JLCImport-vX.X.X-ipc.zip` instead. The Plugin and Content Manager picks the right one; on **Install from File**, take the `-ipc` archive for KiCad 11. That package needs the `kicad-python` client, which KiCad installs for it on first load (Preferences > Plugins sets the Python interpreter; the download needs an internet connection).
 
 ## Import a part
 
@@ -43,7 +45,7 @@ jlcimport-cli production board.kicad_pcb -n 10
 jlcimport-gui -p /path/to/project
 ```
 
-The plugin needs no extra Python packages. The GUI needs `wxPython` (`pip install -e '.[gui]'`). For development, run `source install.sh` (macOS/Linux) or `. .\install.ps1` (Windows) to set up the environment, and link `src/kicad_jlcimport` into KiCad's plugin directory.
+On KiCad 8-10 the plugin needs no extra Python packages: it runs inside KiCad on `pcbnew`. On KiCad 11 the plugin process needs `kicad-python`, which KiCad installs from the package's `requirements.txt`. The GUI needs `wxPython` (`pip install -e '.[gui]'`). For development, run `source install.sh` (macOS/Linux) or `. .\install.ps1` (Windows) to set up the environment. On KiCad 8-10, link `src/kicad_jlcimport` into KiCad's plugin directory; on KiCad 11, run `python tools/build_pcm.py --install`, which installs the package (manifest, entry point and `requirements.txt`) the way the Plugin and Content Manager does, into `com_github_jvanderberg_kicad-jlcimport`.
 
 Settings (the library name, project or global destination, a custom global library folder and the search region) are kept in `jlcimport.json` in KiCad's config directory and shared by the plugin, GUI and CLI ([locations](docs/usage.md#configuration-file)).
 
@@ -51,6 +53,7 @@ On Windows with KiCad 9, symbol preview can fail if `wx.svg._nanosvg` is missing
 
 ## Recent Updates
 
+- Unreleased: KiCad 11 support through the IPC API (also covers 10.99 development builds, which write the KiCad 11 file formats); the release now ships a SWIG package for KiCad 8-10 and an IPC package for KiCad 11.
 - `v1.7.1`: standalone CLI/GUI binaries now verify TLS against the OS trust store, fixing certificate errors on machines without the build's OpenSSL path; the bundled CA certificates are used only inside KiCad.
 - `v1.7.0`: JLCPCB production export (Gerbers, BOM, CPL) with a placement solver, available from the plugin and CLI; 3D models placed from EasyEDA's outline; safer library writes and name validation.
 - `v1.6.7`: snap tiny EasyEDA rounding errors to metric/imperial grids, keeping exact mil values.

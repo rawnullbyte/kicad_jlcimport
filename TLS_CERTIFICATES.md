@@ -8,9 +8,10 @@ KiCad's bundled Python uses its own OpenSSL and has no access to the macOS
 system keychain or system certificate store, so it needs its own roots.
 
 The plugin turns the bundle on at load time: `__init__.py` calls
-`api.use_bundled_cacerts()` when `pcbnew` is importable. The CLI, the
-standalone GUI and TUI, and the PyInstaller release binaries never call it, so
-they verify against the operating system's certificates instead.
+`api.use_bundled_cacerts()` when `pcbnew` is importable, and `ipc/entry.py`
+does the same for the IPC plugin (KiCad 11+), which runs on the same Python.
+The CLI, the standalone GUI and TUI, and the PyInstaller release binaries never
+call it, so they verify against the operating system's certificates instead.
 
 ## Endpoints covered
 

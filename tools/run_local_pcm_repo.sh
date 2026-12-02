@@ -5,8 +5,9 @@ PORT="8000"
 CLEAN_INSTALL="1"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
-BUILD_ID="$(date +%s)"
-ZIP_NAME="JLCImport-dev-${BUILD_ID}.zip"
+# build_pcm.py names the SWIG package JLCImport-dev.zip and the IPC one
+# JLCImport-dev-ipc.zip; the URLs below have to match.
+ZIP_NAME="JLCImport-dev.zip"
 
 print_usage() {
   cat <<EOF
@@ -69,7 +70,6 @@ fi
 rm -f dist/JLCImport-dev-*.zip dist/packages.json dist/repository.json dist/resources.zip
 
 "${PYTHON_BIN}" tools/build_pcm.py \
-  --zip-name "${ZIP_NAME}" \
   --download-url "http://localhost:${PORT}/${ZIP_NAME}" \
   --packages-url "http://localhost:${PORT}/packages.json" \
   --resources-url "http://localhost:${PORT}/resources.zip"

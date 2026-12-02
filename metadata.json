@@ -1,8 +1,8 @@
 {
   "$schema": "https://go.kicad.org/pcm/schemas/v1",
   "name": "JLCImport",
-  "description": "KiCad 8/9/10 plugin to import components from JLCPCB/LCSC",
-  "description_full": "Action plugin for KiCad 8/9/10 that imports symbols, footprints, and 3D models directly from JLCPCB/LCSC into your project or global library.",
+  "description": "KiCad 8-11 plugin to import components from JLCPCB/LCSC",
+  "description_full": "Action plugin for KiCad 8-11 that imports symbols, footprints, and 3D models directly from JLCPCB/LCSC into your project or global library, and exports JLCPCB production files. KiCad 8-10 run it through SWIG scripting; KiCad 11 runs it as an IPC plugin, which needs the kicad-python package that KiCad installs for it.",
   "identifier": "com.github.jvanderberg.kicad-jlcimport",
   "type": "plugin",
   "author": {
@@ -22,7 +22,14 @@
       "version": "1.7.1",
       "status": "stable",
       "kicad_version": "8.0",
+      "kicad_version_max": "10.99",
       "runtime": "swig"
+    },
+    {
+      "version": "1.7.1",
+      "status": "stable",
+      "kicad_version": "10.99",
+      "runtime": "ipc"
     }
   ]
 }

@@ -57,13 +57,27 @@ This project uses the standard **src layout**. The package source lives in `src/
 src/kicad_jlcimport/         # main package
 ├── easyeda/                  # EasyEDA data fetching, types, and parsing
 ├── kicad/                    # KiCad file generation and library management
+├── ipc/                      # KiCad 11+ IPC API: connection, board access, entry point
 ├── gui/                      # wxPython GUI
 ├── tui/                      # Textual TUI
 ├── importer.py               # import orchestration
+├── ipc_entry.py              # what plugin.json runs (KiCad 11+)
+├── plugin.json               # IPC plugin manifest (KiCad 11+)
+├── requirements.txt          # kicad-python, for the IPC plugin's venv only
 └── ...
 tests/                        # test suite
 tools/                        # developer utilities (not part of the package)
 ```
+
+## TWO PLUGIN APIS — KEEP BOTH WORKING
+
+KiCad 8-10 run the plugin in-process through SWIG `pcbnew`; KiCad 11 (and its `10.99` development builds) run it as a separate process over the IPC API (`kicad-python`/`kipy`). Never import `pcbnew` or `kipy` outside the module that owns that API:
+
+- `kicad/runtime.py` — which API this process is on. Ask it, don't guess from imports.
+- `production_board.py` — the facade the dialog and production panel use for the board. Add board features there and in **both** `production_pcbnew.py` (SWIG) and `ipc/board.py` (IPC).
+- `kicad/version.py` — `kicad_version_from_parts()` maps a version to the file format it writes; a `10.99` build writes the KiCad 11 formats but keeps `10.99` directories (`version_dir_name()`).
+
+The SWIG package must not contain `plugin.json`, `ipc_entry.py` or `requirements.txt`, or KiCad 8-10 would also register the IPC action; `tools/build_pcm.py` enforces that split.
 
 ## TWO UIs
 

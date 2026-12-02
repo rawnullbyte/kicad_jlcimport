@@ -1,0 +1,7 @@
+# Installed by KiCad into the plugin's own Python environment each time it
+# loads the plugin (pip install -r requirements.txt).  Only needed by the IPC
+# plugin (KiCad 11+): the SWIG plugin runs inside KiCad and uses pcbnew.
+#
+# Recheck the upper bound, and that wheels exist for KiCad's Python, when a
+# new KiCad or kicad-python release comes out.
+kicad-python>=0.9.3,<0.10

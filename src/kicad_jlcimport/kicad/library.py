@@ -9,7 +9,14 @@ import sys
 
 from ._fileio import atomic_write
 from ._format import escape_sexpr
-from .version import DEFAULT_KICAD_VERSION, has_generator_version, symbol_format_version, version_dir_name
+from .runtime import in_kicad
+from .version import (
+    DEFAULT_KICAD_VERSION,
+    has_generator_version,
+    running_version_string,
+    symbol_format_version,
+    version_dir_name,
+)
 
 _DEFAULT_CONFIG = {"lib_name": "JLCImport", "global_lib_dir": "", "use_global": False}
 
@@ -289,19 +296,12 @@ def update_project_lib_tables(project_dir: str, lib_name: str = "JLCImport") -> 
 
 
 def _detect_kicad_version() -> str:
-    """Detect KiCad major.minor version string (e.g. '9.0')."""
-    # Try pcbnew first (works inside KiCad)
-    try:
-        import pcbnew
-
-        full = pcbnew.Version()
-        # Version() returns e.g. "9.0.1" or "(9.0.1)"
-        ver = full.strip("()")
-        parts = ver.split(".")
-        if len(parts) >= 2:
-            return f"{parts[0]}.{parts[1]}"
-    except Exception:
-        pass
+    """Detect KiCad major.minor version string (e.g. '9.0', '10.99')."""
+    # The version we run inside wins: a 10.99 development build keeps its own
+    # "10.99" directories even though it writes KiCad 11 file formats.
+    running = running_version_string()
+    if running:
+        return running
 
     # Fall back: find newest version directory
     base = _kicad_data_base()
@@ -395,8 +395,8 @@ def _read_path_vars(kicad_version: int = DEFAULT_KICAD_VERSION) -> dict[str, str
 
 
 def _running_in_kicad() -> bool:
-    """True when this code runs inside KiCad (the plugin), where pcbnew is loaded."""
-    return "pcbnew" in sys.modules
+    """True when this code runs inside KiCad, under either plugin API."""
+    return in_kicad()
 
 
 def _expand_path_var_refs(value: str, variables: dict[str, str], env_first: bool = True) -> str:

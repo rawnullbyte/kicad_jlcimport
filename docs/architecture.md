@@ -4,7 +4,23 @@ This document describes how JLCImport works: the system architecture, data flow,
 
 ## Overview
 
-JLCImport bridges the JLCPCB/LCSC component catalog with KiCad 8, 9, and 10. It fetches component data from EasyEDA's public APIs, parses their proprietary shape format, and writes native KiCad file formats (`.kicad_sym`, `.kicad_mod`, `.step`, `.wrl`). The plugin auto-detects the running KiCad version; the standalone CLI and GUI allow selecting the target version. The plugin runs entirely within KiCad's bundled Python environment with no external dependencies. In the PCB Editor it also writes JLCPCB assembly files (Gerbers, BOM, CPL), which the CLI can do from a saved board.
+JLCImport bridges the JLCPCB/LCSC component catalog with KiCad 8, 9, 10 and 11. It fetches component data from EasyEDA's public APIs, parses their proprietary shape format, and writes native KiCad file formats (`.kicad_sym`, `.kicad_mod`, `.step`, `.wrl`). The plugin auto-detects the running KiCad version; the standalone CLI and GUI allow selecting the target version. On KiCad 8-10 the plugin runs inside KiCad's bundled Python on `pcbnew`, with no external dependencies; on KiCad 11 it is an IPC plugin process that uses the `kicad-python` client. In the PCB Editor it also writes JLCPCB assembly files (Gerbers, BOM, CPL), which the CLI can do from a saved board.
+
+### Two plugin APIs
+
+KiCad 11 removed SWIG scripting. A plugin is now a separate process that KiCad starts with `KICAD_API_SOCKET` and `KICAD_API_TOKEN` in the environment and that talks to the editor over the IPC API (`kicad-python`, imported as `kipy`). Both are supported from one source tree:
+
+| | KiCad 8-10 | KiCad 11+ |
+| --- | --- | --- |
+| Manifest | `metadata.json` (`runtime: swig`) | `plugin.json` (`runtime.type: python`) |
+| Entry point | `__init__.py` registers a `pcbnew.ActionPlugin` | `ipc_entry.py`, run by KiCad in the plugin's venv |
+| Board access | `pcbnew`, in-process | `kipy`, over the socket |
+| Gerbers | `PLOT_CONTROLLER` / `EXCELLON_WRITER` | board serialised, then `kicad-cli` |
+| Extra packages | none | `kicad-python` (from `requirements.txt`) |
+
+`kicad/runtime.py` answers "which one am I", and `production_board.py` is the facade the dialog and production panel use: it routes each call to `production_pcbnew.py` (SWIG) or `ipc/board.py` (IPC). Nothing else in the plugin has to know.
+
+Development builds announce themselves as `<next major - 1>.99` — KiCad 10.99 leads to KiCad 11 — and write the KiCad 11 file formats while keeping their own `10.99` settings and library directories. `kicad/version.py` maps a version to the format generation it writes (`kicad_version_from_parts`) and keeps the running version's own directory (`version_dir_name`, fed by `set_running_version`).
 
 ## Source Layout
 
@@ -44,6 +60,15 @@ src/kicad_jlcimport/
 │   ├── kicad_cli.py      #   Gerber/drill plotting through kicad-cli, for the CLI
 │   ├── cache.py          #   Thread-safe per-LCSC lookup cache (in memory, per dialog)
 │   └── export.py         #   Output paths and file writing helpers
+├── ipc/                  # KiCad 11+ over the IPC API (kicad-python)
+│   ├── connection.py     #   Connect with KICAD_API_SOCKET/TOKEN, wrap API errors
+│   ├── board.py          #   Board → records, Gerber/drill plotting via kicad-cli
+│   └── entry.py          #   IPC plugin entry: connect, find the board, open the dialog
+├── ipc_entry.py          # What plugin.json runs, inside KiCad's plugin venv
+├── plugin.json           # IPC plugin manifest (KiCad 11+)
+├── requirements.txt      # kicad-python, installed into the IPC plugin's venv
+├── kicad/runtime.py      # Which API this process is on (SWIG or IPC)
+├── production_board.py   # Facade: routes board calls to pcbnew or the IPC client
 ├── production_pcbnew.py  # Thin pcbnew adapter: board → records, Gerber/drill plotting
 ├── production_panel.py   # "Production Files" tab of the plugin dialog (wxPython)
 ├── production_summary.py # Its screens: start, summary, part details, files written
@@ -68,7 +93,7 @@ The codebase is organized in layers from top to bottom:
 3. **Core subpackages** sit below the orchestrators:
    - **`easyeda/`** handles all external data: HTTP requests, API response parsing, and shape-string-to-dataclass conversion.
    - **`kicad/`** handles all output: S-expression writers, 3D model transforms, library file management, and version-specific formatting.
-   - **`production/`** reads boards, solves placements, checks availability and writes the BOM and CPL. `production_pcbnew.py` is its only link to the KiCad API.
+   - **`production/`** reads boards, solves placements, checks availability and writes the BOM and CPL. `production_board.py` is its only link to the KiCad API, and picks `production_pcbnew.py` (SWIG) or `ipc/board.py` (IPC) underneath.
 
 ## Module Responsibilities
 
@@ -101,13 +126,13 @@ The codebase is organized in layers from top to bottom:
 - **`kicad/library.py`** — Manages the on-disk library structure. Creates directories, adds or replaces symbols in `.kicad_sym` files, saves `.kicad_mod` footprints, and updates `sym-lib-table` / `fp-lib-table` so KiCad can find imported parts. Validates library names before they reach paths or tables. Resolves KiCad's own footprint libraries (including KiCad 10 `Table` indirection) for the footprint browser and suggestions. Handles cross-platform path differences. Also manages persistent configuration via `jlcimport.json`.
 - **`kicad/footprint_parser.py`** — Reads `.kicad_mod` files into geometry for the KiCad footprint preview.
 - **`kicad/footprint_match.py`** — Finds a KiCad library footprint the import dialog can offer in place of JLC's. Candidates come from package tokens in the footprint names of every library in the project and global `fp-lib-table`. A candidate must have the same pad numbers and through-hole pads as JLC's footprint, fit JLC's pad centres within `Tolerances.high_rms` using `production/solver.py`, and have every pad land on a pad with the same number after the fit. For polarized two-terminal parts it reports whether KiCad's pad 1 has the same polarity as JLC's (`production/polarity.py`). `importer.py` builds the input from the component data it has already fetched, so there are no extra network calls. See [usage.md](usage.md#using-a-kicad-library-footprint-instead-of-jlcs).
-- **`kicad/version.py`** — Central version management. Defines supported KiCad versions (8, 9, 10), format version constants, feature flags (`has_generator_version`, `has_embedded_fonts`), and directory name mapping. Auto-detection from `pcbnew` for plugin use; explicit selection for standalone tools.
+- **`kicad/version.py`** — Central version management. Defines supported KiCad versions (8, 9, 10, 11), format version constants, feature flags (`has_generator_version`, `has_embedded_fonts`), and directory name mapping. `parse_kicad_version`/`release_series`/`kicad_version_from_parts` turn a running KiCad's version (`10.99.0-7058-g34d8ba7e79`) into the format generation it writes, and `version_dir_name` keeps a development build's own `10.99` directories. Auto-detection from `pcbnew` or the IPC API for plugin use; explicit selection for standalone tools.
 - **`kicad/_format.py`** — Small helpers for float formatting, S-expression string escaping, and UUID generation.
 - **`kicad/_fileio.py`** — `atomic_write()`: writes to a temporary file and renames it over the target, so a crash or full disk leaves the original file intact.
 
 ### `production/` — JLCPCB Production Export
 
-Pure Python with no `pcbnew` import, so all of it is unit-tested. `production_pcbnew.py` is the only module that touches the KiCad API. It turns the live board into `FootprintRecord`s (reference, value, footprint, LCSC field, pose, side, DNP and exclusion flags, pads with board positions) and drives `PLOT_CONTROLLER` / `EXCELLON_WRITER`. Differences between KiCad versions are handled with `getattr` fallbacks. The CLI reads the same records from a `.kicad_pcb` file via `production/kicad_pcb.py`, and plots Gerbers and drill files by running `kicad-cli pcb export gerbers` / `pcb export drill` with matching settings (`production/kicad_cli.py`). `ProductionReport.to_dict()` is the CLI's `--json` output.
+Pure Python with no `pcbnew` import, so all of it is unit-tested. `production_board.py` picks the adapter — `production_pcbnew.py` on KiCad 8-10, `ipc/board.py` on KiCad 11+ — and both turn the live board into the same `FootprintRecord`s (reference, value, footprint, LCSC field, pose, side, DNP and exclusion flags, pads with board positions). The pcbnew adapter drives `PLOT_CONTROLLER` / `EXCELLON_WRITER`, with differences between KiCad versions handled by `getattr` fallbacks. The IPC adapter reads footprints and pads from the editor (unsaved changes included) and plots by serialising the board with `get_as_string()` into a temporary `.kicad_pcb` for `kicad-cli`, which also refills the zones (`--check-zones`); the user's file is never written. The CLI reads the same records from a `.kicad_pcb` file via `production/kicad_pcb.py`, and plots Gerbers and drill files by running `kicad-cli pcb export gerbers` / `pcb export drill` with matching settings (`production/kicad_cli.py`). `ProductionReport.to_dict()` is the CLI's `--json` output.
 
 EasyEDA component data (`api.fetch_component_uuids` / `fetch_component_data`: footprints, symbols) is also kept on disk for a week by `easyeda/disk_cache.py`, in the user cache folder (`JLCIMPORT_CACHE_DIR` overrides it); stock and prices are always fetched live.
 
@@ -132,10 +157,10 @@ When the user triggers an import, `importer.py` orchestrates the following steps
 
 ### Production Export
 
-1. **Extract**: `production_pcbnew.extract_footprints()` (plugin) or `production/kicad_pcb.read_board()` (CLI) produces `FootprintRecord`s.
+1. **Extract**: `production_board.extract_footprints()` (plugin, either API) or `production/kicad_pcb.read_board()` (CLI) produces `FootprintRecord`s.
 2. **Check**: for each unique LCSC number, `api.lookup_part()` (exact-match JLCPCB search) gives stock, type and price breaks, and `fetch_jlc_footprint()` gets JLC's EasyEDA footprint, which `parse_footprint_shapes` reduces to pad centres, plus the `+`/`-` polarity marks drawn beside the pads. For two-pad parts, and three-pad parts with a centred thermal pad, it also reads the pin names from JLC's symbol, which decide polarity.
 3. **Solve**: `polarity.match_polarity()` pairs the pads of symmetric polarized parts by role, `solver.solve_placement()` fits JLC's pads onto the board pads, `solver.match_pads_by_position()` retries a rejected fit with pads matched by position, and `solver.pair_unmatched_by_position()` with only the pads whose numbers don't pair matched by position. `placement.compute_placement()` then picks the solved pose, a rounded estimate (low confidence), KiCad's own pose (marked unverified), or a manual override.
-4. **Generate**: `production_pcbnew.generate_fabrication_zip()` (plugin) or `production/kicad_cli.generate_fabrication_zip()` (CLI) plots the Gerbers and drill files and zips them, then `outputs` builds the BOM and CPL rows. The panel looks up the open board with `production_pcbnew.current_board()` on every Check and Generate, because pcbnew replaces its `BOARD` object on File > Revert or Open.
+4. **Generate**: `production_board.generate_fabrication_zip()` (plugin, either API) or `production/kicad_cli.generate_fabrication_zip()` (CLI) plots the Gerbers and drill files and zips them, then `outputs` builds the BOM and CPL rows. The panel looks up the open board with `production_board.current_board()` on every Check and Generate, because both APIs hand out a new board object when the file is reverted or reopened.
 
 ## External APIs
 
@@ -238,9 +263,9 @@ tests/
 ├── test_parser.py               # Shape parsing, coordinate math (easyeda/parser.py)
 ├── test_parser_extended.py      # Extended parser edge cases (easyeda/parser.py)
 ├── test_issue89_rounded_corners.py # Rounded-rectangle pad corners (#89)
-├── test_footprint_writer.py     # Footprint S-expression output, v8/v9/v10 (kicad/footprint_writer.py)
+├── test_footprint_writer.py     # Footprint S-expression output, v8-v11 (kicad/footprint_writer.py)
 ├── test_footprint_drills.py     # Slot direction, non-plated holes, drill-less multi-layer pads
-├── test_symbol_writer.py        # Symbol S-expression output, v8/v9/v10 (kicad/symbol_writer.py)
+├── test_symbol_writer.py        # Symbol S-expression output, v8-v11 (kicad/symbol_writer.py)
 ├── test_model3d.py              # 3D model placement (kicad/model3d.py)
 ├── test_model_regression.py     # 3D placement of the regression parts: physical checks + snapshot (see VISUAL_TESTING.md)
 ├── test_kicad_format.py         # Float formatting, UUID generation (kicad/_format.py)
@@ -265,7 +290,12 @@ tests/
 ├── test_production_report.py    # Availability, overrides, BOM/CPL, run_check (mocked network)
 ├── test_production_kicad_pcb.py # .kicad_pcb reader and `production` CLI
 ├── test_production_kicad_cli.py # Gerbers via kicad-cli (fake runner), CLI Gerber and --json paths
-└── test_production_pcbnew.py    # pcbnew adapter against a fake pcbnew module
+├── test_production_pcbnew.py    # pcbnew adapter against a fake pcbnew module
+├── test_production_board.py     # SWIG/IPC routing (production_board.py)
+├── test_kicad_runtime.py        # Which plugin API this process is on (kicad/runtime.py)
+├── test_ipc_connection.py       # Socket/token handling and error wrapping (ipc/connection.py)
+├── test_ipc_board.py            # IPC adapter against a fake kipy board (ipc/board.py)
+└── test_build_pcm.py            # SWIG and IPC package builds (tools/build_pcm.py)
 ```
 
 Run with:

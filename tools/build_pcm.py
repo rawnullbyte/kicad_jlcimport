@@ -1,6 +1,16 @@
 #!/usr/bin/env python3
 """Build PCM ZIP + repository metadata for local testing and tagged releases.
 
+Two packages come out of one source tree, because KiCad runs plugins two ways:
+
+    swig   KiCad 8-10, in-process through pcbnew
+    ipc    KiCad 11+, a separate process on the kicad-python client
+
+The IPC zip carries ``plugin.json``, ``ipc_entry.py`` and ``requirements.txt``;
+the SWIG zip must not, or a KiCad 8-10 install would also register the IPC
+action.  Both entries point at the same version in ``packages.json``, and the
+Plugin and Content Manager picks the one its runtime supports.
+
 Local dev defaults:
     python tools/build_pcm.py
     python tools/build_pcm.py --install
@@ -25,6 +35,11 @@ SRC_DIR = os.path.join(ROOT, "src", "kicad_jlcimport")
 METADATA_PATH = os.path.join(ROOT, "metadata.json")
 DIST_DIR = os.path.join(ROOT, "dist")
 RESOURCES_DIR = os.path.join(ROOT, "resources")
+
+VARIANTS = ("swig", "ipc")
+
+# Files that make the plugin an IPC plugin.  Kept out of the SWIG zip.
+IPC_ONLY_FILES = ("plugin.json", "ipc_entry.py", "requirements.txt")
 
 
 def _normalize_tag(tag: str) -> str:
@@ -63,11 +78,13 @@ def _write_json(path: str, doc: Dict) -> None:
         handle.write(_json_bytes(doc))
 
 
-def _iter_source_files(src_dir: str) -> Iterable[Tuple[str, str]]:
+def _iter_source_files(src_dir: str, variant: str = "ipc") -> Iterable[Tuple[str, str]]:
     for dirpath, dirnames, filenames in os.walk(src_dir):
         dirnames[:] = [d for d in dirnames if d != "__pycache__"]
         for filename in filenames:
             if filename.endswith((".pyc", ".pyo")):
+                continue
+            if variant == "swig" and filename in IPC_ONLY_FILES:
                 continue
             full_path = os.path.join(dirpath, filename)
             rel_path = os.path.relpath(full_path, src_dir)
@@ -88,17 +105,34 @@ def _kicad_3rdparty_plugins() -> str:
     return os.path.join(base, ver, "3rdparty", "plugins", "com_github_jvanderberg_kicad-jlcimport")
 
 
+def _detect_runtime() -> str:
+    """Which variant the KiCad on this machine runs: ``ipc`` from 11 on."""
+    from kicad_jlcimport.kicad.library import _detect_kicad_version
+    from kicad_jlcimport.kicad.version import parse_kicad_version, release_series
+
+    parsed = parse_kicad_version(_detect_kicad_version())
+    if parsed and release_series(parsed[0], parsed[1]) >= 11:
+        return "ipc"
+    return "swig"
+
+
 def _release_metadata(template: Dict, version: str) -> Dict:
+    """The template with every version entry set to *version*."""
     metadata_doc = copy.deepcopy(template)
     versions = metadata_doc.get("versions")
     if not isinstance(versions, list) or len(versions) == 0:
         raise ValueError("metadata.json must include at least one entry in versions[]")
-    metadata_doc["versions"][0]["version"] = version
+    for entry in versions:
+        entry["version"] = version
     return metadata_doc
 
 
-def _build_pcm_zip(zip_path: str, metadata_path: str, metadata_doc: Dict = None) -> int:
-    os.makedirs(os.path.dirname(zip_path), exist_ok=True)
+def _build_pcm_zip(zip_path: str, metadata_path: str, metadata_doc: Dict = None, variant: str = "ipc") -> int:
+    """Write one package archive and return its installed size."""
+    if variant not in VARIANTS:
+        raise ValueError(f"unknown variant: {variant}")
+
+    os.makedirs(os.path.dirname(zip_path) or ".", exist_ok=True)
     install_size = 0
 
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -120,7 +154,7 @@ def _build_pcm_zip(zip_path: str, metadata_path: str, metadata_doc: Dict = None)
             zf.write(toolbar_icon_path, "plugins/icon.png")
             install_size += os.path.getsize(toolbar_icon_path)
 
-        for full_path, archive_path in _iter_source_files(SRC_DIR):
+        for full_path, archive_path in _iter_source_files(SRC_DIR, variant):
             zf.write(full_path, archive_path)
             install_size += os.path.getsize(full_path)
 
@@ -130,26 +164,40 @@ def _build_pcm_zip(zip_path: str, metadata_path: str, metadata_doc: Dict = None)
 def _build_packages_json(
     release_metadata: Dict,
     version: str,
-    download_url: str,
-    zip_size: int,
-    install_size: int,
-    zip_sha256: str,
+    downloads: Dict[str, Dict],
 ) -> Dict:
+    """``packages.json`` for one release.
+
+    *downloads* maps a runtime (``swig``/``ipc``) to its ``url``, ``sha256``,
+    ``size`` and ``install_size``; every metadata entry whose runtime has one
+    becomes a version entry in the package.
+    """
     package_doc = copy.deepcopy(release_metadata)
     package_doc.pop("$schema", None)
-    versions = package_doc.get("versions")
-    first_version = copy.deepcopy(versions[0]) if isinstance(versions, list) and versions else {}
-    first_version["version"] = version
-    first_version["download_url"] = download_url
-    first_version["download_sha256"] = zip_sha256
-    first_version["download_size"] = zip_size
-    first_version["install_size"] = install_size
-    package_doc["versions"] = [first_version]
+
+    versions = []
+    for entry in package_doc.get("versions", []):
+        runtime = entry.get("runtime", "swig")
+        download = downloads.get(runtime)
+        if not download:
+            continue
+        entry = copy.deepcopy(entry)
+        entry["version"] = version
+        entry["download_url"] = download["url"]
+        entry["download_sha256"] = download["sha256"]
+        entry["download_size"] = download["size"]
+        entry["install_size"] = download["install_size"]
+        versions.append(entry)
+
+    if not versions:
+        raise ValueError("no package versions were built")
+
+    package_doc["versions"] = versions
     return {"$schema": SCHEMA_URL, "packages": [package_doc]}
 
 
 def _build_resources_zip(resources_zip_path: str, package_identifier: str) -> bool:
-    os.makedirs(os.path.dirname(resources_zip_path), exist_ok=True)
+    os.makedirs(os.path.dirname(resources_zip_path) or ".", exist_ok=True)
     icon_path = os.path.join(RESOURCES_DIR, "icon.png")
     if not os.path.isfile(icon_path):
         return False
@@ -202,6 +250,20 @@ def _install(zip_path: str) -> str:
     return dest
 
 
+def _zip_name(tag: Optional[str], variant: str) -> str:
+    base = f"JLCImport-{tag}" if tag else "JLCImport-dev"
+    return f"{base}.zip" if variant == "swig" else f"{base}-ipc.zip"
+
+
+def _download_urls(tag: Optional[str], github_repo: Optional[str], zip_names: Dict[str, str]) -> Dict[str, str]:
+    if tag and github_repo:
+        return {
+            variant: f"https://github.com/{github_repo}/releases/download/{tag}/{name}"
+            for variant, name in zip_names.items()
+        }
+    return {variant: f"http://localhost:8000/{name}" for variant, name in zip_names.items()}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build PCM ZIP and repository metadata")
     parser.add_argument("--tag", default=None, help="Release tag (example: v1.2.10)")
@@ -210,10 +272,21 @@ def main() -> None:
     parser.add_argument("--download-url", default=None, help="Override download URL in packages.json")
     parser.add_argument("--packages-url", default=None, help="Override packages URL in repository.json")
     parser.add_argument("--resources-url", default=None, help="Override resources URL in repository.json")
-    parser.add_argument("--zip-name", default=None, help="Override generated ZIP filename")
+    parser.add_argument("--zip-name", default=None, help="Override the generated SWIG ZIP filename")
     parser.add_argument("--output-dir", default=DIST_DIR, help="Directory for generated assets")
     parser.add_argument("--metadata", default=METADATA_PATH, help="Path to metadata.json template")
-    parser.add_argument("--install", action="store_true", help="Install generated ZIP into KiCad's 3rdparty dir")
+    parser.add_argument(
+        "--variants",
+        default=",".join(VARIANTS),
+        help="Comma-separated runtimes to package: swig, ipc, or both (default)",
+    )
+    parser.add_argument(
+        "--install",
+        nargs="?",
+        const="auto",
+        choices=("auto",) + VARIANTS,
+        help="Install the built ZIP into KiCad's 3rdparty dir (auto picks by KiCad version)",
+    )
     parser.add_argument(
         "--print-install-dir", action="store_true", help="Print KiCad plugin install directory and exit"
     )
@@ -223,42 +296,45 @@ def main() -> None:
         print(_kicad_3rdparty_plugins())
         return
 
+    variants = [v.strip() for v in args.variants.split(",") if v.strip()]
+    unknown = [v for v in variants if v not in VARIANTS]
+    if unknown or not variants:
+        parser.error(f"--variants must list some of {', '.join(VARIANTS)}")
+
     tag = _normalize_tag(args.tag) if args.tag else None
     template_metadata = _read_metadata(args.metadata)
     default_version = template_metadata["versions"][0]["version"]
     version = args.version or (_version_from_tag(tag) if tag else default_version)
 
-    if args.zip_name:
-        zip_name = args.zip_name
-    elif tag:
-        zip_name = f"JLCImport-{tag}.zip"
-    else:
-        zip_name = "JLCImport-dev.zip"
-    zip_path = os.path.join(args.output_dir, zip_name)
-
     metadata_for_zip = None
     if version != default_version:
         metadata_for_zip = _release_metadata(template_metadata, version)
     release_metadata = metadata_for_zip or template_metadata
-    install_size = _build_pcm_zip(zip_path, args.metadata, metadata_for_zip)
-    zip_size = os.path.getsize(zip_path)
-    zip_sha256 = _sha256_file(zip_path)
 
+    zip_names = {variant: _zip_name(tag, variant) for variant in variants}
+    if args.zip_name:
+        zip_names["swig"] = args.zip_name
+
+    urls = _download_urls(tag, args.github_repo, zip_names)
     if args.download_url:
-        download_url = args.download_url
-    elif tag and args.github_repo:
-        download_url = f"https://github.com/{args.github_repo}/releases/download/{tag}/{zip_name}"
-    else:
-        download_url = f"http://localhost:8000/{zip_name}"
+        urls["swig"] = args.download_url
+        if "ipc" in urls:
+            urls["ipc"] = args.download_url.replace(".zip", "-ipc.zip")
 
-    packages_doc = _build_packages_json(
-        release_metadata=release_metadata,
-        version=version,
-        download_url=download_url,
-        zip_size=zip_size,
-        install_size=install_size,
-        zip_sha256=zip_sha256,
-    )
+    downloads = {}  # type: Dict[str, Dict]
+    built = []  # type: List[str]
+    for variant in variants:
+        zip_path = os.path.join(args.output_dir, zip_names[variant])
+        install_size = _build_pcm_zip(zip_path, args.metadata, metadata_for_zip, variant)
+        downloads[variant] = {
+            "url": urls[variant],
+            "sha256": _sha256_file(zip_path),
+            "size": os.path.getsize(zip_path),
+            "install_size": install_size,
+        }
+        built.append(zip_path)
+
+    packages_doc = _build_packages_json(release_metadata, version, downloads)
     packages_path = os.path.join(args.output_dir, "packages.json")
     _write_json(packages_path, packages_doc)
 
@@ -299,18 +375,23 @@ def main() -> None:
     _write_json(repository_path, repository_doc)
 
     print("Prepared PCM assets:")
-    print(f"  {zip_path}")
+    for zip_path in built:
+        print(f"  {zip_path}")
     print(f"  {packages_path}")
     print(f"  {repository_path}")
     if resources_ref:
         print(f"  {resources_zip_path}")
     print(f"Version: {version}")
-    print(f"Download URL in packages.json: {download_url}")
+    for variant, download in downloads.items():
+        print(f"{variant} download URL: {download['url']}")
     print(f"Packages URL in repository.json: {packages_url}")
 
     if args.install:
-        dest = _install(zip_path)
-        print(f"Installed to: {dest}")
+        variant = _detect_runtime() if args.install == "auto" else args.install
+        if variant not in zip_names:
+            parser.error(f"--install {variant} needs --variants to include {variant}")
+        dest = _install(os.path.join(args.output_dir, zip_names[variant]))
+        print(f"Installed the {variant} package to: {dest}")
         print("Restart KiCad to load the updated plugin.")
 
 

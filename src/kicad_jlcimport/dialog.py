@@ -40,6 +40,7 @@ from .part_detail import PageIndicator as _PageIndicator
 from .part_detail import no_easyeda_placeholder as _no_easyeda_placeholder
 from .part_detail import no_footprint_placeholder as _no_footprint_placeholder
 from .part_detail import no_image_bitmap, skeleton_bitmap, thumbnail_bitmap
+from .production_board import board_path as board_file
 
 
 class _CategoryPopup(wx.PopupWindow):
@@ -1544,7 +1545,7 @@ class JLCImportDialog(wx.Dialog):
 
     def _get_project_dir(self) -> str:
         if self.board:
-            board_path = self.board.GetFileName()
+            board_path = board_file(self.board)
             if board_path:
                 return os.path.dirname(board_path)
         # Standalone mode: use provided project_dir

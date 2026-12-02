@@ -1,0 +1,21 @@
+{
+  "$schema": "https://go.kicad.org/api/schemas/v1",
+  "identifier": "com.github.jvanderberg.kicad-jlcimport",
+  "name": "JLCImport",
+  "description": "Import parts from LCSC/EasyEDA and generate JLCPCB production files",
+  "runtime": {
+    "type": "python"
+  },
+  "actions": [
+    {
+      "identifier": "open",
+      "name": "JLCImport",
+      "description": "Import parts from LCSC/EasyEDA and generate JLCPCB production files",
+      "show-button": true,
+      "scopes": ["pcb"],
+      "entrypoint": "ipc_entry.py",
+      "icons-light": ["icon.png"],
+      "icons-dark": ["icon.png"]
+    }
+  ]
+}

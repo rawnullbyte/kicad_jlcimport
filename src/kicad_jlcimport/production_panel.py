@@ -6,7 +6,7 @@ Three screens, one at a time: start (options and Check JLCPCB), summary
 see :mod:`.production_summary`.
 
 Board access (reading footprints, plotting) happens on the UI thread because
-pcbnew is not thread-safe; only the network-bound check runs in a worker
+the board API is not thread-safe; only the network-bound check runs in a worker
 thread, reporting back through ``wx.CallAfter`` with a request id so stale
 results are ignored (same pattern as ``dialog.py``).
 """
@@ -16,7 +16,7 @@ import traceback
 
 import wx
 
-from . import production_pcbnew as adapter
+from . import production_board as adapter
 from .production.export import board_basename, default_output_dir, make_caches, resolve_output_dir, write_bom_cpl
 from .production.report import run_check
 from .production_summary import DetailsScreen, FilesWrittenDialog, StartScreen, SummaryScreen
