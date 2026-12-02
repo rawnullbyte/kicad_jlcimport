@@ -4,7 +4,7 @@ This guide keeps the practical setup and command details that do not fit well in
 
 ## Install In KiCad (PCM ZIP)
 
-1. Download `JLCImport-vX.X.X.zip` from [Releases](https://github.com/jvanderberg/kicad_jlcimport/releases).
+1. Download `JLCImport-vX.X.X.zip` from [Releases](https://github.com/rawnullbyte/kicad_jlcimport/releases). On KiCad 11 and later take `JLCImport-vX.X.X-ipc.zip` instead; on KiCad 8-10 the SWIG package is the `v0.X.X` one.
 2. In KiCad, open `Tools > Plugin and Content Manager`.
 3. Click `Install from File...`.
 4. Select the ZIP and apply pending changes.

@@ -12,12 +12,12 @@ A KiCad plugin that imports LCSC/JLCPCB parts (symbol, footprint and 3D model) i
 ## Install
 
 1. In KiCad, open **Tools > Plugin and Content Manager**.
-2. In the repository settings, add `https://github.com/jvanderberg/kicad_jlcimport/releases/latest/download/repository.json`.
+2. In the repository settings, add `https://github.com/rawnullbyte/kicad_jlcimport/releases/latest/download/repository.json`.
 3. Refresh the repositories and install **JLCImport**.
 
-Or install `JLCImport-vX.X.X.zip` (not "Source code") from [Releases](https://github.com/jvanderberg/kicad_jlcimport/releases) with **Install from File**.
+Or install `JLCImport-vX.X.X.zip` (not "Source code") from [Releases](https://github.com/rawnullbyte/kicad_jlcimport/releases) with **Install from File**.
 
-KiCad 11 and later run plugins as separate processes over the IPC API, so they get `JLCImport-vX.X.X-ipc.zip` instead. The Plugin and Content Manager picks the right one; on **Install from File**, take the `-ipc` archive for KiCad 11. That package needs the `kicad-python` client, which KiCad installs for it on first load (Preferences > Plugins sets the Python interpreter; the download needs an internet connection).
+KiCad 11 and later run plugins as separate processes over the IPC API, so they get `JLCImport-vX.X.X-ipc.zip` instead. The Plugin and Content Manager picks the right one; on **Install from File**, take the `-ipc` archive for KiCad 11 and `JLCImport-v0.X.X.zip` for KiCad 8-10. The two packages share the release tag but not the version number: KiCad 11 gets `1.x`, KiCad 8-10 get the same minor and patch on the `0.x` line, because the Plugin and Content Manager looks a package's runtime up by version. That package needs the `kicad-python` client, which KiCad installs for it on first load (Preferences > Plugins sets the Python interpreter; the download needs an internet connection).
 
 ## Import a part
 
@@ -53,7 +53,7 @@ On Windows with KiCad 9, symbol preview can fail if `wx.svg._nanosvg` is missing
 
 ## Recent Updates
 
-- Unreleased: KiCad 11 support through the IPC API (also covers 10.99 development builds, which write the KiCad 11 file formats); the release now ships a SWIG package for KiCad 8-10 and an IPC package for KiCad 11.
+- `v1.8.0`: KiCad 11 support through the IPC API, which also covers 10.99 development builds (they write the KiCad 11 file formats). Releases now ship two packages: the IPC one (`v1.8.0`) for KiCad 11, and the SWIG one for KiCad 8-10, versioned on the 0.x line (`v0.8.0`) so KiCad's Plugin and Content Manager can tell the two apart.
 - `v1.7.1`: standalone CLI/GUI binaries now verify TLS against the OS trust store, fixing certificate errors on machines without the build's OpenSSL path; the bundled CA certificates are used only inside KiCad.
 - `v1.7.0`: JLCPCB production export (Gerbers, BOM, CPL) with a placement solver, available from the plugin and CLI; 3D models placed from EasyEDA's outline; safer library writes and name validation.
 - `v1.6.7`: snap tiny EasyEDA rounding errors to metric/imperial grids, keeping exact mil values.
@@ -70,7 +70,7 @@ On Windows with KiCad 9, symbol preview can fail if `wx.svg._nanosvg` is missing
 - [JLCPCB production export](docs/production-export.md)
 - [3D models](docs/3d-models.md)
 - [Architecture](docs/architecture.md)
-- [Visual comparison output](https://jvanderberg.github.io/kicad_jlcimport/)
+- [Upstream project](https://github.com/jvanderberg/kicad_jlcimport), the original plugin this fork follows
 
 ## License
 

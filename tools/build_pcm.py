@@ -116,19 +116,75 @@ def _detect_runtime() -> str:
     return "swig"
 
 
+def _release_version(template: Dict) -> str:
+    """The version a release of this template is tagged with: the IPC entry's."""
+    for entry in template.get("versions", []):
+        if entry.get("runtime", "swig") == "ipc":
+            return entry["version"]
+    return template["versions"][0]["version"]
+
+
+def _version_for_runtime(version: str, runtime: str) -> str:
+    """The version the package for *runtime* is published under.
+
+    KiCad's Plugin and Content Manager looks a package version's runtime up by
+    its version *string*, so two entries with the same version would both be
+    judged by whichever came first: give the SWIG package the same minor and
+    patch on the legacy 0.x line, and the IPC package the release version.
+    (KiCad 11 then sees only the IPC package, KiCad 8-10 only the SWIG one.)
+    """
+    if runtime != "swig":
+        return version
+
+    parts = version.split(".")
+    if len(parts) < 3:
+        raise ValueError(f"a release version needs three parts (got {version!r})")
+    return "0." + ".".join(parts[1:])
+
+
 def _release_metadata(template: Dict, version: str) -> Dict:
-    """The template with every version entry set to *version*."""
+    """The template with each version entry set to its runtime's version."""
     metadata_doc = copy.deepcopy(template)
     versions = metadata_doc.get("versions")
     if not isinstance(versions, list) or len(versions) == 0:
         raise ValueError("metadata.json must include at least one entry in versions[]")
+
     for entry in versions:
-        entry["version"] = version
+        entry["version"] = _version_for_runtime(version, entry.get("runtime", "swig"))
+
+    published = [entry["version"] for entry in versions]
+    if len(set(published)) != len(published):
+        raise ValueError(
+            f"the SWIG and IPC packages would both be published as {published[0]}; "
+            "release on the 1.x line so the legacy package can use 0.x"
+        )
     return metadata_doc
 
 
-def _build_pcm_zip(zip_path: str, metadata_path: str, metadata_doc: Dict = None, variant: str = "ipc") -> int:
-    """Write one package archive and return its installed size."""
+def _variant_metadata(template: Dict, version: str, variant: str) -> Dict:
+    """The metadata a single package archive carries.
+
+    Only that runtime's entry, at its own version: KiCad's "Install from File"
+    refuses an archive whose metadata lists more than one version, and it reads
+    the runtime from the version entry it installs.
+    """
+    doc = copy.deepcopy(template)
+    entries = [entry for entry in doc.get("versions", []) if entry.get("runtime", "swig") == variant]
+    if not entries:
+        raise ValueError(f"metadata.json has no entry with runtime {variant!r}")
+
+    entry = entries[0]
+    entry["version"] = _version_for_runtime(version, variant)
+    doc["versions"] = [entry]
+    return doc
+
+
+def _build_pcm_zip(zip_path: str, metadata_doc: Dict, variant: str = "ipc") -> int:
+    """Write one package archive and return its installed size.
+
+    *metadata_doc* describes just this variant: KiCad's "Install from File"
+    rejects an archive whose metadata lists more than one version.
+    """
     if variant not in VARIANTS:
         raise ValueError(f"unknown variant: {variant}")
 
@@ -136,13 +192,9 @@ def _build_pcm_zip(zip_path: str, metadata_path: str, metadata_doc: Dict = None,
     install_size = 0
 
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        if metadata_doc is None:
-            zf.write(metadata_path, "metadata.json")
-            install_size += os.path.getsize(metadata_path)
-        else:
-            metadata_bytes = _json_bytes(metadata_doc)
-            zf.writestr("metadata.json", metadata_bytes)
-            install_size += len(metadata_bytes)
+        metadata_bytes = _json_bytes(metadata_doc)
+        zf.writestr("metadata.json", metadata_bytes)
+        install_size += len(metadata_bytes)
 
         icon_path = os.path.join(RESOURCES_DIR, "icon.png")
         if os.path.isfile(icon_path):
@@ -163,7 +215,6 @@ def _build_pcm_zip(zip_path: str, metadata_path: str, metadata_doc: Dict = None,
 
 def _build_packages_json(
     release_metadata: Dict,
-    version: str,
     downloads: Dict[str, Dict],
 ) -> Dict:
     """``packages.json`` for one release.
@@ -182,7 +233,6 @@ def _build_packages_json(
         if not download:
             continue
         entry = copy.deepcopy(entry)
-        entry["version"] = version
         entry["download_url"] = download["url"]
         entry["download_sha256"] = download["sha256"]
         entry["download_size"] = download["size"]
@@ -250,8 +300,14 @@ def _install(zip_path: str) -> str:
     return dest
 
 
-def _zip_name(tag: Optional[str], variant: str) -> str:
-    base = f"JLCImport-{tag}" if tag else "JLCImport-dev"
+def _zip_name(tag: Optional[str], variant: str, version: Optional[str] = None) -> str:
+    """File name of one package: ``JLCImport-v1.8.0-ipc.zip``, ``JLCImport-v0.8.0.zip``."""
+    if tag and version:
+        base = f"JLCImport-v{version}"
+    elif tag:
+        base = f"JLCImport-{tag}"
+    else:
+        base = "JLCImport-dev"
     return f"{base}.zip" if variant == "swig" else f"{base}-ipc.zip"
 
 
@@ -303,15 +359,14 @@ def main() -> None:
 
     tag = _normalize_tag(args.tag) if args.tag else None
     template_metadata = _read_metadata(args.metadata)
-    default_version = template_metadata["versions"][0]["version"]
-    version = args.version or (_version_from_tag(tag) if tag else default_version)
+    # The IPC entry carries the release version; the SWIG one is derived from it
+    version = args.version or (_version_from_tag(tag) if tag else _release_version(template_metadata))
 
-    metadata_for_zip = None
-    if version != default_version:
-        metadata_for_zip = _release_metadata(template_metadata, version)
-    release_metadata = metadata_for_zip or template_metadata
+    # Both runtimes are published from one tag, each under its own version.
+    release_metadata = _release_metadata(template_metadata, version)
+    versions = {entry.get("runtime", "swig"): entry["version"] for entry in release_metadata["versions"]}
 
-    zip_names = {variant: _zip_name(tag, variant) for variant in variants}
+    zip_names = {variant: _zip_name(tag, variant, versions.get(variant)) for variant in variants}
     if args.zip_name:
         zip_names["swig"] = args.zip_name
 
@@ -325,7 +380,7 @@ def main() -> None:
     built = []  # type: List[str]
     for variant in variants:
         zip_path = os.path.join(args.output_dir, zip_names[variant])
-        install_size = _build_pcm_zip(zip_path, args.metadata, metadata_for_zip, variant)
+        install_size = _build_pcm_zip(zip_path, _variant_metadata(template_metadata, version, variant), variant)
         downloads[variant] = {
             "url": urls[variant],
             "sha256": _sha256_file(zip_path),
@@ -334,7 +389,7 @@ def main() -> None:
         }
         built.append(zip_path)
 
-    packages_doc = _build_packages_json(release_metadata, version, downloads)
+    packages_doc = _build_packages_json(release_metadata, downloads)
     packages_path = os.path.join(args.output_dir, "packages.json")
     _write_json(packages_path, packages_doc)
 
@@ -381,8 +436,8 @@ def main() -> None:
     print(f"  {repository_path}")
     if resources_ref:
         print(f"  {resources_zip_path}")
-    print(f"Version: {version}")
     for variant, download in downloads.items():
+        print(f"{variant} package version: {versions.get(variant, version)}")
         print(f"{variant} download URL: {download['url']}")
     print(f"Packages URL in repository.json: {packages_url}")
 

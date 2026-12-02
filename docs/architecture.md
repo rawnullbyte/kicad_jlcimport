@@ -13,10 +13,13 @@ KiCad 11 removed SWIG scripting. A plugin is now a separate process that KiCad s
 | | KiCad 8-10 | KiCad 11+ |
 | --- | --- | --- |
 | Manifest | `metadata.json` (`runtime: swig`) | `plugin.json` (`runtime.type: python`) |
+| PCM package | `JLCImport-v0.X.X.zip`, version `0.X.X` | `JLCImport-vX.X.X-ipc.zip`, version `X.X.X` |
 | Entry point | `__init__.py` registers a `pcbnew.ActionPlugin` | `ipc_entry.py`, run by KiCad in the plugin's venv |
 | Board access | `pcbnew`, in-process | `kipy`, over the socket |
 | Gerbers | `PLOT_CONTROLLER` / `EXCELLON_WRITER` | board serialised, then `kicad-cli` |
 | Extra packages | none | `kicad-python` (from `requirements.txt`) |
+
+One release tag publishes both packages, at different versions: the Plugin and Content Manager looks a package version's runtime up by its version *string*, so two entries sharing a version would both be judged by the first one. The SWIG package therefore rides the `0.x` line (same minor and patch) while the IPC package takes the release version, and each archive's `metadata.json` lists only its own entry, which "Install from File" requires.
 
 `kicad/runtime.py` answers "which one am I", and `production_board.py` is the facade the dialog and production panel use: it routes each call to `production_pcbnew.py` (SWIG) or `ipc/board.py` (IPC). Nothing else in the plugin has to know.
 
