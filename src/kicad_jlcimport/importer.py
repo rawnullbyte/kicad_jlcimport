@@ -7,6 +7,7 @@ from typing import Callable
 
 from .easyeda.api import download_step, download_wrl_source, fetch_full_component
 from .easyeda.parser import parse_footprint_shapes, parse_symbol_shapes
+from .easyeda.pin_types import infer_pin_types
 from .kicad._fileio import atomic_write
 from .kicad.footprint_match import FootprintMatch, find_matching_footprint
 from .kicad.footprint_writer import write_footprint
@@ -394,6 +395,7 @@ def import_component(
             origin_y = sym_data.get("dataStr", {}).get("head", {}).get("y", comp["sym_origin_y"])
             sym_shapes = sym_data["dataStr"]["shape"]
             symbol = parse_symbol_shapes(sym_shapes, origin_x, origin_y)
+            infer_pin_types(symbol, comp.get("prefix", ""))
             total_pins += len(symbol.pins)
             total_rects += len(symbol.rectangles)
 

@@ -91,6 +91,47 @@ class TestWriteSymbol:
                     assert "hide" in effects_line, f'Property "{prop_name}" must be hidden'
                     break
 
+    def test_hidden_properties_do_not_pile_up_at_the_origin(self):
+        """KiCad's symbol editor always draws hidden text, dimmed.
+
+        Fields left at (0, 0) would stack into one unreadable band across the
+        middle of the symbol, which is what a CP2102 import looked like.
+        """
+        sym = _make_symbol()
+        result = write_symbol(
+            sym,
+            "Test",
+            footprint_ref="JLC:Test",
+            datasheet="https://x.com",
+            description="a long description",
+            keywords="C1 Test keywords",
+            lcsc_id="C1",
+            manufacturer="ACME",
+            manufacturer_part="MPN-1",
+        )
+
+        positions = re.findall(r'\(property "(\w+[^"]*)" "[^"]*" \(at ([-\d.]+) ([-\d.]+) 0\)', result)
+        hidden = {name: (float(x), float(y)) for name, x, y in positions if name not in ("Value", "Reference")}
+
+        assert len(hidden) == 7
+        assert len(set(hidden.values())) == 7, f"hidden fields share a position: {hidden}"
+        # And none of them sits on the symbol's origin
+        assert (0.0, 0.0) not in hidden.values()
+
+    def test_hidden_properties_are_spaced_apart(self):
+        sym = _make_symbol()
+        result = write_symbol(sym, "Test", description="d", keywords="k", lcsc_id="C1")
+        rows = [
+            float(y)
+            for name, _x, y in re.findall(
+                r'\(property "(Description|ki_keywords|LCSC)" "[^"]*" \(at ([-\d.]+) ([-\d.]+) 0\)', result
+            )
+        ]
+        assert len(rows) == 3
+        gaps = [abs(a - b) for a, b in zip(sorted(rows), sorted(rows)[1:])]
+        # At least one font height apart, so the rows read as separate lines
+        assert all(gap >= 1.27 for gap in gaps), gaps
+
     def test_ki_keywords_property(self):
         sym = _make_symbol()
         result = write_symbol(sym, "Test", keywords="C123 MPN SOT-23")

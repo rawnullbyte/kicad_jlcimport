@@ -10,6 +10,10 @@ from ._format import fmt_float as _fmt
 from ._format import fmt_geometry as _geom
 from .version import DEFAULT_KICAD_VERSION, has_generator_version, symbol_format_version
 
+# Vertical spacing between stacked hidden property rows (mm): a 1.27 mm font
+# plus a little air, so the symbol editor can show them as separate lines.
+_HIDDEN_FIELD_ROW = 1.8
+
 
 def _rounded_rect_points(x1: float, y1: float, x2: float, y2: float, r: float) -> List[tuple]:
     """Generate points for a rounded rectangle as a closed polyline.
@@ -97,34 +101,29 @@ def write_symbol(
         lines.append(f'    (property "Value" "{_escape(name)}" (at {_geom(ref_x)} {_geom(val_y)} 0)')
         lines.append(f"      (effects (font (size 1.27 1.27)){hide_suffix})")
         lines.append("    )")
-        if footprint_ref:
-            lines.append(f'    (property "Footprint" "{_escape(footprint_ref)}" (at 0 0 0)')
+        # Hidden properties, one per line below the symbol.  KiCad's symbol
+        # editor always draws hidden text (dimmed), so putting them all at the
+        # origin, as a first guess would, piles every long string -- part
+        # number, description, keywords -- into one unreadable band across the
+        # middle of the symbol.
+        hidden_fields = [
+            ("Footprint", footprint_ref),
+            ("Datasheet", datasheet),
+            ("Description", description),
+            ("ki_keywords", keywords),
+            ("LCSC", lcsc_id),
+            ("Manufacturer", manufacturer),
+            ("Manufacturer Part", manufacturer_part),
+        ]
+        row = 0
+        for field_name, field_value in hidden_fields:
+            if not field_value:
+                continue
+            field_y = _geom(val_y - _HIDDEN_FIELD_ROW * (row + 1))
+            lines.append(f'    (property "{field_name}" "{_escape(field_value)}" (at {_geom(ref_x)} {field_y} 0)')
             lines.append("      (effects (font (size 1.27 1.27)) hide)")
             lines.append("    )")
-        if datasheet:
-            lines.append(f'    (property "Datasheet" "{_escape(datasheet)}" (at 0 0 0)')
-            lines.append("      (effects (font (size 1.27 1.27)) hide)")
-            lines.append("    )")
-        if description:
-            lines.append(f'    (property "Description" "{_escape(description)}" (at 0 0 0)')
-            lines.append("      (effects (font (size 1.27 1.27)) hide)")
-            lines.append("    )")
-        if keywords:
-            lines.append(f'    (property "ki_keywords" "{_escape(keywords)}" (at 0 0 0)')
-            lines.append("      (effects (font (size 1.27 1.27)) hide)")
-            lines.append("    )")
-        if lcsc_id:
-            lines.append(f'    (property "LCSC" "{_escape(lcsc_id)}" (at 0 0 0)')
-            lines.append("      (effects (font (size 1.27 1.27)) hide)")
-            lines.append("    )")
-        if manufacturer:
-            lines.append(f'    (property "Manufacturer" "{_escape(manufacturer)}" (at 0 0 0)')
-            lines.append("      (effects (font (size 1.27 1.27)) hide)")
-            lines.append("    )")
-        if manufacturer_part:
-            lines.append(f'    (property "Manufacturer Part" "{_escape(manufacturer_part)}" (at 0 0 0)')
-            lines.append("      (effects (font (size 1.27 1.27)) hide)")
-            lines.append("    )")
+            row += 1
 
     # KiCad multi-unit symbols require a shared sub-symbol block named "NAME_0_1"
     # to exist even when it is empty.  Without it KiCad crashes when the symbol

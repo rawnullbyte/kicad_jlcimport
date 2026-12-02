@@ -19,14 +19,14 @@
   },
   "versions": [
     {
-      "version": "0.8.1",
+      "version": "0.8.2",
       "status": "stable",
       "kicad_version": "8.0",
       "kicad_version_max": "10.99",
       "runtime": "swig"
     },
     {
-      "version": "1.8.1",
+      "version": "1.8.2",
       "status": "stable",
       "kicad_version": "10.99",
       "runtime": "ipc"
