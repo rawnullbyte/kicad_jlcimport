@@ -16,10 +16,10 @@ from typing import Optional
 
 LOG_NAME = "jlcimport-ipc.log"
 
-NO_BOARD = (
-    "No board is open in the PCB editor.\n\n"
-    "JLCImport imports parts into the open project's libraries and exports its "
-    "production files, so open a board first."
+NO_PROJECT = (
+    "No project is open.\n\n"
+    "JLCImport imports parts into the open project's libraries, so open a board "
+    "or a schematic first."
 )
 ALREADY_OPEN = "JLCImport is already open for this project.\n\nLook for its window; it may be behind KiCad's."
 
@@ -84,16 +84,22 @@ def single_instance(project_dir: str):
         return None
 
 
-def open_dialog(board, kicad_version: int) -> int:
-    """Show the dialog for *board* and return once it is closed."""
+def open_dialog(board, kicad_version: int, project_dir: Optional[str] = None) -> int:
+    """Show the dialog and return once it is closed.
+
+    *board* is the board open in the PCB editor, or None when JLCImport was
+    started from the schematic editor; the dialog then works on *project_dir*
+    alone (import only, no production files).
+    """
 
     from ..dialog import JLCImportDialog
     from ..production_board import board_path
 
-    path = board_path(board) or ""
-    project_dir = os.path.dirname(path) if path else ""
+    if project_dir is None:
+        path = board_path(board) or ""
+        project_dir = os.path.dirname(path) if path else ""
 
-    instance = single_instance(project_dir or path)
+    instance = single_instance(project_dir or "no-project")
     if instance is not None and instance.IsAnotherRunning():
         show_error(ALREADY_OPEN)
         return 0
@@ -112,6 +118,7 @@ def run() -> int:
     from ..kicad import runtime
     from ..kicad.version import kicad_version_from_parts, parse_kicad_version, set_running_version
     from ..production_board import connection, current_board, set_connection
+    from .board import project_dir as open_project_dir
     from .connection import IpcError, call
 
     runtime.set_ipc_plugin(True)
@@ -144,11 +151,17 @@ def run() -> int:
         generation = kicad_version_from_parts(parsed[0], parsed[1])
 
         board = current_board(None)
-        if board is None:
-            show_error(NO_BOARD)
+        if board is not None:
+            return open_dialog(board, generation)
+
+        # No board: the schematic editor offers a project instead, and the
+        # dialog can still import into the project's libraries from there.
+        project = open_project_dir(kicad)
+        if not project:
+            show_error(NO_PROJECT)
             return 0
 
-        return open_dialog(board, generation)
+        return open_dialog(None, generation, project_dir=project)
     except IpcError as e:
         show_error(str(e), log_path())
         return 1

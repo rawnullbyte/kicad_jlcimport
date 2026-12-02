@@ -79,6 +79,27 @@ class TestConnect:
             conn.connect()
 
 
+class TestDocumentTypes:
+    def test_needs_kipy(self, monkeypatch):
+        monkeypatch.setitem(sys.modules, "kipy", None)
+        with pytest.raises(conn.IpcError, match="kicad-python"):
+            conn.document_types()
+
+    def test_returns_schematic_first(self, monkeypatch):
+        kipy_module = type(sys)("kipy")
+        kicad_module = type(sys)("kipy.kicad")
+
+        class DocumentType:
+            DOCTYPE_SCHEMATIC = 1
+            DOCTYPE_PCB = 3
+
+        kicad_module.DocumentType = DocumentType
+        kipy_module.kicad = kicad_module
+        monkeypatch.setitem(sys.modules, "kipy", kipy_module)
+        monkeypatch.setitem(sys.modules, "kipy.kicad", kicad_module)
+        assert conn.document_types() == (1, 3)
+
+
 class TestCall:
     def test_returns_the_value(self):
         assert conn.call("do it", lambda a, b=0: a + b, 1, b=2) == 3

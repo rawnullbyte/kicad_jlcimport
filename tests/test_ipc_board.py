@@ -278,6 +278,81 @@ class TestCurrentBoard:
         assert ipc_board.current_board(Broken()) is None
 
 
+SCHEMATIC, PCB = "schematic", "pcb"
+
+
+class FakeDocumentSpec:
+    def __init__(self, path=""):
+        self.project = SimpleNamespace(path=path)
+
+
+class SchematicOnlyKiCad:
+    """What the schematic editor's API answers: a project, no board."""
+
+    def __init__(self, project_path="/work/project/"):
+        self._project_path = project_path
+
+    def get_board(self):
+        raise RuntimeError("no handler available for request of type GetOpenDocuments")
+
+    def get_open_documents(self, document_type):
+        if document_type == SCHEMATIC:
+            return [FakeDocumentSpec(self._project_path)]
+        raise RuntimeError("no handler available for request of type GetOpenDocuments")
+
+
+@pytest.fixture
+def document_types(monkeypatch):
+    """Stand in for kipy's DocumentType, which the tests do not have."""
+    monkeypatch.setattr(ipc_board.connection, "document_types", lambda: (SCHEMATIC, PCB))
+
+
+class TestProjectDir:
+    def test_reads_the_schematic_editor_project(self, document_types):
+        assert ipc_board.project_dir(SchematicOnlyKiCad()) == "/work/project"
+
+    def test_falls_back_to_the_pcb_editor(self, document_types):
+        class PcbOnly(FakeKiCad):
+            def get_open_documents(self, document_type):
+                if document_type == PCB:
+                    return [FakeDocumentSpec("/work/board-project/")]
+                raise RuntimeError("no handler")
+
+        assert ipc_board.project_dir(PcbOnly()) == "/work/board-project"
+
+    def test_no_open_documents(self, document_types):
+        class Nothing:
+            def get_open_documents(self, document_type):
+                return []
+
+        assert ipc_board.project_dir(Nothing()) is None
+
+    def test_documents_without_a_project_are_skipped(self, document_types):
+        class NoProject:
+            def get_open_documents(self, document_type):
+                return [SimpleNamespace(project=SimpleNamespace(path=""))]
+
+        assert ipc_board.project_dir(NoProject()) is None
+
+    def test_a_broken_connection_is_not_fatal(self, document_types):
+        class Broken:
+            def get_open_documents(self, document_type):
+                raise RuntimeError("KiCad went away")
+
+        assert ipc_board.project_dir(Broken()) is None
+
+    def test_the_board_editor_is_asked_second(self, document_types):
+        seen = []
+
+        class Recording:
+            def get_open_documents(self, document_type):
+                seen.append(document_type)
+                return []
+
+        ipc_board.project_dir(Recording())
+        assert seen == [SCHEMATIC, PCB]
+
+
 class TestKicadCli:
     def test_prefers_the_running_kicad(self, tmp_path):
         cli = tmp_path / "kicad-cli"

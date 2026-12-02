@@ -121,7 +121,7 @@ def ipc_run(monkeypatch, fake_wx):
 
     seen = types.SimpleNamespace(dialogs=[], errors=[], connection=None)
 
-    def fake_open_dialog(board, kicad_version):
+    def fake_open_dialog(board, kicad_version, project_dir=None):
         seen.dialogs.append((board, kicad_version))
         return 0
 
@@ -130,9 +130,12 @@ def ipc_run(monkeypatch, fake_wx):
     monkeypatch.setattr(production_board, "connection", lambda: seen.connection)
     monkeypatch.setattr(production_board, "current_board", lambda fallback=None: seen.board)
     monkeypatch.setattr(production_board, "set_connection", lambda kicad: None)
+    # run() imports it inside the function, so patch where it comes from
+    monkeypatch.setattr("kicad_jlcimport.ipc.board.project_dir", lambda kicad: seen.project_dir)
     monkeypatch.setattr(entry, "redirect_output", lambda path: None)
 
     seen.board = "the-board"
+    seen.project_dir = "/work/project"
     seen.connection = FakeKicad()
     return seen
 
@@ -151,11 +154,32 @@ class TestRun:
         entry.run()
         assert ipc_run.dialogs[0][1] == 10
 
-    def test_no_board_is_explained(self, ipc_run):
+    def test_the_schematic_editor_opens_the_dialog_on_its_project(self, ipc_run):
+        # The schematic editor has no board, only a project to import into
         ipc_run.board = None
         assert entry.run() == 0
+        board, generation = ipc_run.dialogs[0]
+        assert board is None
+        assert generation == 11
+        assert ipc_run.errors == []
+
+    def test_the_project_is_passed_through_when_there_is_no_board(self, ipc_run, monkeypatch):
+        ipc_run.board = None
+        seen = {}
+        monkeypatch.setattr(
+            entry,
+            "open_dialog",
+            lambda board, version, project_dir=None: seen.update(board=board, project_dir=project_dir) or 0,
+        )
+        entry.run()
+        assert seen == {"board": None, "project_dir": "/work/project"}
+
+    def test_no_project_at_all_is_explained(self, ipc_run):
+        ipc_run.board = None
+        ipc_run.project_dir = None
+        assert entry.run() == 0
         assert ipc_run.dialogs == []
-        assert "No board is open" in ipc_run.errors[0]
+        assert "No project is open" in ipc_run.errors[0]
 
     def test_a_connection_problem_is_reported(self, ipc_run, monkeypatch):
         from kicad_jlcimport import production_board
@@ -171,7 +195,7 @@ class TestRun:
     def test_an_unexpected_failure_is_logged_and_reported(self, ipc_run, monkeypatch, tmp_path):
         monkeypatch.setattr(entry, "log_path", lambda: tmp_path / "log.txt")
 
-        def broken(board, generation):
+        def broken(board, generation, project_dir=None):
             raise RuntimeError("boom")
 
         monkeypatch.setattr(entry, "open_dialog", broken)

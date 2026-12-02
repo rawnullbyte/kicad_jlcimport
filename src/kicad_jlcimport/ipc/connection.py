@@ -32,6 +32,18 @@ def _kipy():
     return kipy
 
 
+def document_types():
+    """The document types to ask KiCad about, most useful first.
+
+    Imported here rather than in the callers so that nothing outside the IPC
+    package has to know about ``kipy``, and so tests need no kipy at all.
+    """
+    _kipy()
+    from kipy.kicad import DocumentType
+
+    return (DocumentType.DOCTYPE_SCHEMATIC, DocumentType.DOCTYPE_PCB)
+
+
 def connect(socket_path: Optional[str] = None, token: Optional[str] = None):
     """Return a connected ``kipy.KiCad`` client.
 

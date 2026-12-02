@@ -26,6 +26,7 @@ from ..production.kicad_cli import (
     generate_fabrication_zip as cli_generate_fabrication_zip,
 )
 from ..production.models import FootprintRecord, PadRecord
+from . import connection
 from .connection import IpcError, call
 
 IU_PER_MM = 1_000_000  # IPC coordinates are nanometres, like pcbnew's
@@ -198,6 +199,27 @@ def current_board(kicad, fallback: Optional[IpcBoard] = None) -> Optional[IpcBoa
     except IpcError:
         return fallback
     return IpcBoard(kicad, board) if board is not None else fallback
+
+
+def project_dir(kicad) -> Optional[str]:
+    """Folder of the project open in KiCad, from whichever editor is asking.
+
+    The schematic editor has no board to offer (``get_board`` answers "no
+    handler"), but it does know its project, which is all the dialog needs to
+    import a part into the project's libraries.
+    """
+    for document_type in connection.document_types():
+        try:
+            documents = call("read the open documents", kicad.get_open_documents, document_type)
+        except IpcError:
+            continue  # this editor does not handle that document type
+
+        for document in documents or []:
+            path = _text(getattr(getattr(document, "project", None), "path", ""))
+            if path:
+                return os.path.normpath(path)
+
+    return None
 
 
 def kicad_cli(kicad) -> str:

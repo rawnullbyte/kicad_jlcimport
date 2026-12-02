@@ -12,7 +12,7 @@
       "name": "JLCImport",
       "description": "Import parts from LCSC/EasyEDA and generate JLCPCB production files",
       "show-button": true,
-      "scopes": ["pcb"],
+      "scopes": ["pcb", "schematic"],
       "entrypoint": "ipc_entry.py",
       "icons-light": ["icon.png"],
       "icons-dark": ["icon.png"]
